@@ -48,6 +48,7 @@ def load_data(directory):
     parts = [pd.read_csv(path) for path in paths]
     if set(parts[0]) != set(parts[1]) or sorted(map(len, parts)) != [82332, 175341]:
         raise ValueError("Expected matching partition headers and 82,332 / 175,341 rows.")
+    # Pool both CSVs to approximate the row count reported in the paper.
     flows = pd.concat(parts, ignore_index=True)
     # The attack category is an annotation that reveals the binary target.
     features = flows.drop(columns=["id", "attack_cat", "label"])
@@ -88,6 +89,7 @@ def model_set(seed, svm_backend):
 
 def make_splits(features, labels, seed, group_duplicates=False):
     if group_duplicates:
+        # Keep rows with identical predictors together even when their labels differ.
         groups = pd.util.hash_pandas_object(features, index=False)
         folds = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=seed)
         return list(folds.split(features, labels, groups))
@@ -137,9 +139,11 @@ def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5,
             ])
             pipeline = make_pipeline(preprocessing, model)
             started = perf_counter()
+            # Learn the category codes and scaling ranges from the training fold.
             pipeline.fit(features.iloc[train], labels.iloc[train])
             inputs, actual = features.iloc[valid], labels.iloc[valid]
             predicted = pipeline.predict(inputs)
+            # ROC-AUC ranks flows by their SVM score or malicious-class probability.
             scores = (pipeline.decision_function(inputs) if name == "SVM"
                       else pipeline.predict_proba(inputs)[:, 1])
             row = dict(model=name, seed=seed, fold=fold,
@@ -160,7 +164,7 @@ def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5,
                     for feature, value in zip(numeric + CATEGORIES, model.feature_importances_)
                 )
             else:
-                # A fixed validation sample keeps the repeated SVM predictions tractable.
+                # Sample the held-out fold to limit repeated SVM predictions during feature shuffling.
                 sample = inputs.sample(n=min(1000, len(inputs)), random_state=seed)
                 permutation = permutation_importance(
                     pipeline, sample, actual.loc[sample.index],
@@ -174,6 +178,7 @@ def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5,
             pd.DataFrame(importance).to_csv(output / "feature_importance.csv", index=False)
         if name == "XGBoost":
             np.savetxt(output / "xgboost_confusion_counts.csv", matrices, delimiter=",", fmt="%d")
+            # Divide by each true-class total so the rows show false-alarm and miss rates.
             normalized = matrices / matrices.sum(axis=1, keepdims=True)
             plot = ConfusionMatrixDisplay(normalized, display_labels=["Normal", "Malicious"])
             plot.plot(values_format=".1%", cmap="Blues", colorbar=False)
