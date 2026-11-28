@@ -29,6 +29,7 @@ from xgboost import XGBClassifier
 CATEGORIES = ["proto", "service", "state"]
 PARTITIONS = ["UNSW_NB15_training-set.csv", "UNSW_NB15_testing-set.csv"]
 METRICS = ["accuracy", "precision", "recall", "f1", "roc_auc"]
+# The values from Alkhater's Table 5 follow the order in METRICS.
 PAPER_MEANS = {
     "Decision Tree": [.93, .92, .91, .91, .940],
     "Random Forest": [.96, .95, .95, .95, .970],
@@ -149,6 +150,7 @@ def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5,
             # ROC-AUC ranks flows by their SVM score or malicious-class probability.
             scores = (pipeline.decision_function(inputs) if name == "SVM"
                       else pipeline.predict_proba(inputs)[:, 1])
+            # Record zero precision if the model flags no flows in this fold.
             row = dict(model=name, seed=seed, fold=fold,
                        accuracy=accuracy_score(actual, predicted),
                        precision=precision_score(actual, predicted, zero_division=0),
@@ -163,6 +165,7 @@ def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5,
             if name == "XGBoost":
                 # Pool held-out counts across folds in normal-then-malicious order.
                 matrices += confusion_matrix(actual, predicted, labels=[0, 1])
+            # Tree importance follows the transformed column order: numeric, then categorical.
             if name != "SVM":
                 importance.extend(
                     {"model": name, "fold": fold, "feature": feature, "importance": value}
