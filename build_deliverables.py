@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 from pathlib import Path
+from math import floor
 from statistics import mean, stdev
 from xml.sax.saxutils import escape
 
@@ -30,10 +31,10 @@ MODELS = ("Decision Tree", "Random Forest", "SVM", "XGBoost")
 REFERENCES = [
     'N. Alkhater, "A rigorous comparative study of supervised machine learning techniques for network anomaly detection: Empirical insights from the UNSW-NB15 dataset," Computers, vol. 15, no. 5, art. 285, 2026. doi: 10.3390/computers15050285.',
     'N. Moustafa and J. Slay, "UNSW-NB15: A comprehensive data set for network intrusion detection systems," Proc. MilCIS, 2015. doi: 10.1109/MilCIS.2015.7348942.',
-    'N. Moustafa and J. Slay, "The evaluation of Network Anomaly Detection Systems: Statistical analysis of the UNSW-NB15 dataset and the comparison with the KDD99 dataset," Information Security Journal, vol. 25, nos. 1–3, pp. 18–31, 2016.',
+    'N. Moustafa and J. Slay, "The evaluation of Network Anomaly Detection Systems: Statistical analysis of the UNSW-NB15 dataset and the comparison with the KDD99 dataset," Information Security Journal, vol. 25, nos. 1-3, pp. 18-31, 2016.',
     'N. Moustafa et al., "Novel geometric area analysis technique for anomaly detection using trapezoidal area estimation on large-scale networks," IEEE Transactions on Big Data, 2017.',
-    'N. Moustafa et al., "Big data analytics for intrusion detection system: Statistical decision-making using finite Dirichlet mixture models," in Data Analytics and Decision Support for Cybersecurity, Springer, 2017, pp. 127–156.',
-    'M. Sarhan, S. Layeghy, N. Moustafa, and M. Portmann, "NetFlow datasets for machine learning-based network intrusion detection systems," in Big Data Technologies and Applications, Springer, 2021, pp. 117–135.',
+    'N. Moustafa et al., "Big data analytics for intrusion detection system: Statistical decision-making using finite Dirichlet mixture models," in Data Analytics and Decision Support for Cybersecurity, Springer, 2017, pp. 127-156.',
+    'M. Sarhan, S. Layeghy, N. Moustafa, and M. Portmann, "NetFlow datasets for machine learning-based network intrusion detection systems," in Big Data Technologies and Applications, Springer, 2021, pp. 117-135.',
     'UNSW Research, "The UNSW-NB15 Dataset." https://research.unsw.edu.au/projects/unsw-nb15-dataset',
 ]
 
@@ -70,18 +71,19 @@ def illustration(path, width):
     return Image(str(path), width=width, height=width * aspect, hAlign="LEFT")
 
 
-def accuracy_chart(scores):
+def accuracy_chart(scores, lower):
     chart = Drawing(473, 173)
     left, right = 105, 453
-    for tick in range(90, 101, 2):
-        x = left + (right - left) * (tick - 90) / 10
+    for tick in range(lower, 101, 2):
+        x = left + (right - left) * (tick - lower) / (100 - lower)
         chart.add(Line(x, 24, x, 136, strokeColor=colors.HexColor("#C8D8DA")))
         chart.add(String(x, 10, f"{tick}%", fontSize=8, textAnchor="middle", fillColor=MUTED))
     for index, name in enumerate(MODELS):
         y = 119 - 27 * index
         chart.add(String(0, y - 2, name, fontSize=9, fillColor=INK))
         for offset, column, color in [(3, "mean", TEAL), (-5, "paper_mean", MUTED)]:
-            position = (right - left) * (100 * float(scores[name]["accuracy"][column]) - 90) / 10
+            value = 100 * float(scores[name]["accuracy"][column])
+            position = (right - left) * (value - lower) / (100 - lower)
             chart.add(Circle(left + position, y + offset, 3.4, fillColor=color, strokeColor=None))
     chart.add(Circle(110, 154, 3.4, fillColor=TEAL, strokeColor=None))
     chart.add(String(120, 151, "Replication", fontSize=8, fillColor=INK))
@@ -96,7 +98,7 @@ def methodology_diagram():
         ("Pool and audit", "the two CSVs"),
         ("Split into five", "stratified folds"),
         ("Fit preprocessing", "inside training fold"),
-        ("Train and score", "on held-out fold"),
+        ("Train model and", "score held-out fold"),
     ]
     for index, (top, bottom) in enumerate(steps):
         x = 121 * index
@@ -138,7 +140,7 @@ def report(results, destination, students, scores, audit, confusion, ranks):
     add("Replicating a network anomaly detection benchmark", "Cover")
     story.append(Spacer(1, 20))
     add("A four-model comparison on UNSW-NB15")
-    add("National University of Computer and Emerging Sciences, Chiniot–Faisalabad Campus")
+    add("National University of Computer and Emerging Sciences, Chiniot-Faisalabad Campus")
     for student in students:
         add(student)
     add("29 November 2026")
@@ -150,7 +152,7 @@ def report(results, destination, students, scores, audit, confusion, ranks):
         "network anomaly detection. The UNSW-NB15 partition files supplied 257,673 labeled flows. "
         "After removing the record identifier and attack category and extracting the binary label, "
         "the experiment used 42 predictors. Decision Tree, Random Forest, RBF SVM, and XGBoost "
-        "were evaluated on the same five stratified folds. Category encoding and Min–Max scaling "
+        "were evaluated on the same five stratified folds. Category encoding and Min-Max scaling "
         "were fitted inside each training fold. The evaluation covered accuracy, precision, recall, "
         f"F1, and ROC-AUC. {winner} had the highest mean accuracy at {accuracy[winner]:.2%}, "
         f"and {winner_auc} had the highest mean ROC-AUC. The out-of-fold XGBoost predictions gave "
@@ -213,6 +215,14 @@ def report(results, destination, students, scores, audit, confusion, ranks):
         "scikit-learn 1.3.2, and XGBoost 1.7.6. Seed 42 controls the shuffled stratified folds "
         "and estimators with random settings. The same partitions are used for all models. "
         "Unseen categorical values receive the code -1. Each flow receives an out-of-fold prediction.")
+    environment_path = results / "environment.json"
+    if environment_path.exists():
+        environment = json.loads(environment_path.read_text(encoding="utf-8"))
+        if environment.get("svm_backend") == "onedal":
+            add("The RBF SVM used the oneDAL CPU backend through Extension for scikit-learn "
+                "2025.1.0 because the LibSVM run was taking substantially longer. "
+                "A backend check with 12,000 training rows and 2,000 validation rows gave "
+                "99.9% label agreement. The full benchmark kept the same RBF kernel, C, and gamma setting.")
     add("The malicious class is positive for precision, recall, and F1. ROC-AUC uses the SVM "
         "decision scores and the other models' positive-class probabilities. Standard deviations "
         "are sample standard deviations over five folds. The paper does not specify the seed "
@@ -221,7 +231,7 @@ def report(results, destination, students, scores, audit, confusion, ranks):
 
     add("Results and comparison", "Heading1")
     add("Each row compares the replication's mean and fold standard deviation with the published "
-        "values in Table 5 [1]. All values are on a 0–100 scale. The difference is replication "
+        "values in Table 5 [1]. All values are on a 0-100 scale. The difference is replication "
         "minus paper, in percentage points.")
     rows = [["Model", "Metric", "Replication", "Paper", "Difference"]]
     for name in MODELS:
@@ -243,8 +253,9 @@ def report(results, destination, students, scores, audit, confusion, ranks):
     story.append(PageBreak())
 
     add("Accuracy across the four models", "Heading1")
-    story.append(accuracy_chart(scores))
-    add("Figure 3. Mean accuracy in this run and Table 5 of the paper. The axis starts at 90%.")
+    lower = min(90, 2 * floor(50 * min(accuracy.values())))
+    story.append(accuracy_chart(scores, lower))
+    add(f"Figure 3. Mean accuracy in this run and Table 5 of the paper. The axis starts at {lower}%.")
     repeated = {42: accuracy["Decision Tree"]}
     for seed in (43, 44):
         path = results / f"seed-{seed}" / "fold_scores.csv"
@@ -285,7 +296,19 @@ def report(results, destination, students, scores, audit, confusion, ranks):
         "numerical replication of those rankings.")
     story.append(PageBreak())
     add("Limitations and future work", "Heading1")
-    add("The paper reports 48 predictors, but the partition files yield 42 after excluding "
+    model, metric = max(
+        ((name, key) for name in MODELS for key in METRIC_NAMES),
+        key=lambda pair: abs(float(scores[pair[0]][pair[1]]["difference_pp"])),
+    )
+    largest = float(scores[model][metric]["difference_pp"])
+    add(f"The largest gap in Table 5 was {model} {METRIC_NAMES[metric]}, "
+        f"at {largest:+.2f} percentage points relative to the published mean.")
+    svm_precision = float(scores["SVM"]["precision"]["mean"])
+    svm_recall = float(scores["SVM"]["recall"]["mean"])
+    add(f"SVM recall averaged {svm_recall:.2%}, with precision at {svm_precision:.2%}. "
+        "Recall measures how many malicious flows were detected. Precision measures the share "
+        "of malicious predictions that were correct.")
+    add("The paper reports 48 predictors. The partition files yield 42 after excluding "
         "the identifier and both label fields. Repeated predictor rows can occur on both sides "
         "of a random split, so the measured scores may overstate performance on distinct flows. "
         "A grouped split by predictor signature and evaluation on separately collected traffic "
@@ -324,8 +347,8 @@ def make_slides(results, output, students, scores, confusion, ranks):
             paragraph.font.bold = bold
             paragraph.space_after = Pt(12)
 
-    def page(title, lines, image=None, notes=""):
-        pages.append((title, lines, image))
+    def page(title, lines, image=None, notes="", grid=None):
+        pages.append((title, lines, image, grid))
         slide = slides.slides.add_slide(slides.slide_layouts[6])
         slide.background.fill.solid()
         slide.background.fill.fore_color.rgb = RGBColor.from_string("F4F8F7")
@@ -334,6 +357,19 @@ def make_slides(results, output, students, scores, confusion, ranks):
         text(slide, "\n".join(lines), .78, 2.15, width, 4.6, 24)
         if image:
             slide.shapes.add_picture(str(image), Inches(7.15), Inches(2.08), width=Inches(5.35))
+        if grid:
+            chart = slide.shapes.add_table(len(grid), len(grid[0]), Inches(.85), Inches(3.05),
+                                           Inches(11.6), Inches(2.85)).table
+            for row_index, values in enumerate(grid):
+                for column_index, value in enumerate(values):
+                    cell = chart.cell(row_index, column_index)
+                    cell.text = value
+                    cell.fill.solid()
+                    cell.fill.fore_color.rgb = teal if row_index == 0 else RGBColor.from_string("E0F0EE")
+                    font = cell.text_frame.paragraphs[0].font
+                    font.name, font.size = "Aptos", Pt(20)
+                    font.color.rgb = RGBColor.from_string("FFFFFF") if row_index == 0 else navy
+                    font.bold = row_index == 0
         slide.notes_slide.notes_text_frame.text = notes
 
     page("Which model best detects malicious network flows?", [
@@ -353,14 +389,13 @@ def make_slides(results, output, students, scores, confusion, ranks):
         "XGBoost · default configuration with logloss",
         "Encoding and scaling are fitted inside each training fold.",
     ], notes="Walk through one fold. The encoder and scaler are fitted on the training rows and then applied to validation rows.")
-    accuracy_lines = []
+    grid = [["Model", "Our accuracy", "Paper accuracy", "Our ROC-AUC"]]
     for name in MODELS:
         acc, auc = scores[name]["accuracy"], scores[name]["roc_auc"]
-        accuracy_lines.append(
-            f"{name} · {float(acc['mean']):.2%} accuracy "
-            f"(paper {float(acc['paper_mean']):.0%}) · {float(auc['mean']):.3f} ROC-AUC"
-        )
-    page("What the replication measured", accuracy_lines,
+        grid.append([name, f"{float(acc['mean']):.2%}", f"{float(acc['paper_mean']):.0%}",
+                     f"{float(auc['mean']):.3f}"])
+    best = max(MODELS, key=lambda name: float(scores[name]["accuracy"]["mean"]))
+    page("What the replication measured", [f"{best} had the highest mean accuracy."], grid=grid,
          notes="State the ranking and point to the full metric table in the report. Accuracy uses predicted labels. ROC-AUC measures how well scores rank malicious flows above normal ones.")
     tn, fp, fn, tp = confusion
     page("How XGBoost got it wrong", [
@@ -369,11 +404,20 @@ def make_slides(results, output, students, scores, confusion, ranks):
         "Highest mean gain: " + ", ".join(ranks[:3]) + ".",
     ], results / "xgboost_confusion.png",
         notes="Read the confusion matrix by actual class. A false positive is a false alarm. A false negative is a missed malicious flow.")
-    page("How to interpret the comparison", [
+    limitations = [
         "The paper's exact feature list and seed remain unclear.",
-        "Repeated flows can make a random split easier.",
-        "A grouped split would test performance on distinct flows.",
-    ], notes="Describe how identical predictors can appear in training and validation. The grouped split is a proposed follow-up.")
+        "About 45% of held-out rows had an identical predictor row in training.",
+    ]
+    grouped_path = results / "grouped" / "fold_scores.csv"
+    if grouped_path.exists():
+        grouped = records(grouped_path)
+        if len(grouped) == 5:
+            grouped_accuracy = mean(float(row["accuracy"]) for row in grouped)
+            standard_accuracy = float(scores["Decision Tree"]["accuracy"]["mean"])
+            limitations.append(f"Decision Tree accuracy was {standard_accuracy:.2%} with random folds "
+                               f"and {grouped_accuracy:.2%} with duplicates grouped.")
+    page("How to interpret the comparison", limitations,
+         notes="Describe how identical predictors can appear in training and validation. Grouping tests this issue for Decision Tree.")
     slides.save(output / "viva-slides.pptx")
 
     # The PDF uses the same text and charts for a viewer-independent copy.
@@ -385,7 +429,7 @@ def make_slides(results, output, students, scores, confusion, ranks):
     document = SimpleDocTemplate(str(output / "viva-slides.pdf"), pagesize=(960, 540),
                                  leftMargin=54, rightMargin=54, topMargin=44, bottomMargin=45)
     story = []
-    for title, lines, image in pages:
+    for title, lines, image, grid in pages:
         if story:
             story.append(PageBreak())
         story.append(Paragraph(escape(title), title_style))
@@ -395,6 +439,8 @@ def make_slides(results, output, students, scores, confusion, ranks):
                                style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")])))
         else:
             story.extend(content)
+        if grid:
+            story.append(table(grid, [180, 180, 180, 180]))
     document.build(story)
 
 
@@ -420,6 +466,8 @@ def main():
     confusion = [int(value) for row in records_without_header(
         args.results / "xgboost_confusion_counts.csv"
     ) for value in row]
+    if len(confusion) != 4 or sum(confusion) != audit["rows"]:
+        raise ValueError("The confusion matrix must cover the pooled dataset once.")
     importance = {}
     for row in records(args.results / "feature_importance.csv"):
         if row["model"] == "XGBoost":

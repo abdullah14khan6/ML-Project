@@ -17,6 +17,12 @@ python replicate.py --audit-only
 python replicate.py
 ```
 
+The recorded full run used oneDAL for the RBF SVM. To reproduce that setup, install
+`scikit-learn-intelex==2025.1.0` in the same Python environment and run
+`python replicate.py --svm-backend onedal`. The default uses scikit-learn's
+LibSVM backend. Both use the same features, folds, RBF kernel, and `C=1`.
+The 12,000-training-row backend check agreed on 99.9% of the 2,000 predicted labels.
+
 The default run uses seed 42. To repeat it with a different seed and keep the first run's scores, use `python replicate.py --seed 43 --output results/seed-43`.
 
 For the Decision Tree sensitivity check, run `python replicate.py --models "Decision Tree" --group-duplicates --output results/grouped`. This puts every matching predictor signature in a single fold.
@@ -37,3 +43,16 @@ The report and slides are built from the saved scores with `python build_deliver
 ## Dataset audit
 
 The two CSVs contain 257,673 rows. Of these, 93,000 are normal and 164,673 are malicious. There are no blank cells under pandas' default CSV parsing. The audit counts 103,575 rows that repeat an earlier row's predictor values and binary label, after excluding the identifier and attack category. That is about 40% of the pooled dataset.
+
+## Results
+
+| Model | Replication accuracy | Paper accuracy |
+| --- | ---: | ---: |
+| Decision Tree | 93.27% | 93% |
+| Random Forest | 95.16% | 96% |
+| SVM | 87.47% | 92% |
+| XGBoost | 94.82% | 97% |
+
+Random Forest led the replication. XGBoost led the published comparison.
+The [full metric comparison](results/comparison.csv) includes mean scores, standard deviations, and differences.
+The [report](submission/project-report.pdf) and [viva deck](submission/viva-slides.pptx) explain the experiment.

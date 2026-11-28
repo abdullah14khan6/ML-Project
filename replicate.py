@@ -3,6 +3,8 @@
 import argparse
 import hashlib
 import json
+import platform
+from importlib.metadata import version
 from pathlib import Path
 from time import perf_counter
 
@@ -70,12 +72,17 @@ def load_data(directory):
     return features, labels, audit
 
 
-def model_set(seed):
+def model_set(seed, svm_backend):
+    svc = SVC
+    if svm_backend == "onedal":
+        from sklearnex.svm import SVC as IntelSVC
+
+        svc = IntelSVC
     return {
         "Decision Tree": DecisionTreeClassifier(max_depth=10, random_state=seed),
         "Random Forest": RandomForestClassifier(n_estimators=100, random_state=seed, n_jobs=2),
         "XGBoost": XGBClassifier(eval_metric="logloss", random_state=seed, n_jobs=2),
-        "SVM": SVC(kernel="rbf", C=1.0, cache_size=1024),
+        "SVM": svc(kernel="rbf", C=1.0, cache_size=1024),
     }
 
 
@@ -107,16 +114,19 @@ def write_eda_summary(features, output, splits, group_duplicates=False):
 
 
 def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5,
-              group_duplicates=False):
+              group_duplicates=False, svm_backend="libsvm"):
     numeric = features.columns.difference(CATEGORIES).tolist()
     splits = make_splits(features, labels, seed, group_duplicates)
     write_eda_summary(features, output, splits, group_duplicates)
     rows = []
     matrices = np.zeros((2, 2), dtype=int)
     importance = []
-    for name, model in model_set(seed).items():
+    models = model_set(seed, svm_backend)
+    order = ["SVM", "Decision Tree", "Random Forest", "XGBoost"] if svm_backend == "onedal" else models
+    for name in order:
         if selected and name not in selected:
             continue
+        model = models[name]
         for fold, (train, valid) in enumerate(splits, start=1):
             if fold > fold_limit:
                 break
@@ -160,16 +170,16 @@ def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5,
                     {"model": name, "fold": fold, "feature": feature, "importance": value}
                     for feature, value in zip(sample.columns, permutation.importances_mean)
                 )
+        if importance:
+            pd.DataFrame(importance).to_csv(output / "feature_importance.csv", index=False)
+        if name == "XGBoost":
+            np.savetxt(output / "xgboost_confusion_counts.csv", matrices, delimiter=",", fmt="%d")
+            normalized = matrices / matrices.sum(axis=1, keepdims=True)
+            plot = ConfusionMatrixDisplay(normalized, display_labels=["Normal", "Malicious"])
+            plot.plot(values_format=".1%", cmap="Blues", colorbar=False)
+            plot.figure_.savefig(output / "xgboost_confusion.png", dpi=160, bbox_inches="tight")
+            plt.close(plot.figure_)
     scores = pd.DataFrame(rows)
-    if importance:
-        pd.DataFrame(importance).to_csv(output / "feature_importance.csv", index=False)
-    if matrices.sum():
-        np.savetxt(output / "xgboost_confusion_counts.csv", matrices, delimiter=",", fmt="%d")
-        normalized = matrices / matrices.sum(axis=1, keepdims=True)
-        plot = ConfusionMatrixDisplay(normalized, display_labels=["Normal", "Malicious"])
-        plot.plot(values_format=".1%", cmap="Blues", colorbar=False)
-        plot.figure_.savefig(output / "xgboost_confusion.png", dpi=160, bbox_inches="tight")
-        plt.close(plot.figure_)
     if fold_limit == 5 and not group_duplicates:
         summary = scores.melt(id_vars="model", value_vars=METRICS).groupby(
             ["model", "variable"], sort=False
@@ -196,10 +206,27 @@ def main():
     parser.add_argument("--folds", type=int, choices=range(1, 6), default=5)
     parser.add_argument("--audit-only", action="store_true")
     parser.add_argument("--group-duplicates", action="store_true")
+    parser.add_argument("--svm-backend", choices=["libsvm", "onedal"], default="libsvm")
     args = parser.parse_args()
     features, labels, audit = load_data(args.data)
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "data_audit.json").write_text(json.dumps(audit, indent=2) + "\n", encoding="utf-8")
+    environment = {
+        "python": platform.python_version(),
+        "system": platform.system(),
+        "machine": platform.machine(),
+        "svm_backend": args.svm_backend,
+        "packages": {
+            name: version(name)
+            for name in ("numpy", "pandas", "scipy", "scikit-learn", "xgboost", "matplotlib")
+        },
+    }
+    if args.svm_backend == "onedal":
+        environment["packages"]["scikit-learn-intelex"] = version("scikit-learn-intelex")
+    if not args.audit_only:
+        (args.output / "environment.json").write_text(
+            json.dumps(environment, indent=2) + "\n", encoding="utf-8"
+        )
     if args.audit_only:
         splits = make_splits(features, labels, args.seed, args.group_duplicates)
         write_eda_summary(features, args.output, splits, args.group_duplicates)
@@ -212,7 +239,7 @@ def main():
     print(f"{len(features):,} rows, {features.shape[1]} predictors", flush=True)
     if not args.audit_only:
         benchmark(features, labels, args.output, args.seed, args.models, args.folds,
-                  args.group_duplicates)
+                  args.group_duplicates, args.svm_backend)
 
 
 if __name__ == "__main__":
