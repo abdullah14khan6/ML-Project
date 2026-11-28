@@ -99,6 +99,7 @@ def make_splits(features, labels, seed, group_duplicates=False):
 
 def write_eda_summary(features, output, splits, group_duplicates=False):
     hashes = pd.util.hash_pandas_object(features, index=False)
+    # Measure the share of held-out rows whose predictor values also appear in training.
     overlap = [
         float(hashes.iloc[valid].isin(hashes.iloc[train]).mean())
         for train, valid in splits
@@ -135,6 +136,7 @@ def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5,
                 break
             preprocessing = ColumnTransformer([
                 ("numeric", MinMaxScaler(), numeric),
+                # A category first seen in validation gets the reserved code -1.
                 ("category", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1),
                  CATEGORIES),
             ])
