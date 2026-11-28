@@ -1,0 +1,29 @@
+# UNSW-NB15 replication
+
+This project repeats Nouf Alkhater's 2026 comparison of four binary network traffic classifiers. Table 5 of the paper is the reference for the scores.
+
+- [Approved paper](https://doi.org/10.3390/computers15050285)
+- [UNSW dataset and citation terms](https://research.unsw.edu.au/projects/unsw-nb15-dataset)
+- [CSV mirror used for this run](https://github.com/Jash-2000/Machine-Learning-Projects/tree/main/UNSW-Network_Packet_Classification)
+
+## Run the experiment
+
+Use Python 3.10–3.12. Install the packages with `python -m pip install -r requirements.txt`. Put the two `UNSW_NB15_*ing-set.csv` partition files in `data/`. Open `replication.ipynb` in JupyterLab, or run the commands below from the project directory.
+
+```sh
+python replicate.py --audit-only
+python replicate.py
+```
+
+The default run uses seed 42. To repeat it with a different seed and keep the first run's scores, use `python replicate.py --seed 43 --output results/seed-43`.
+
+## Replication choices
+
+- The paper gives an approximate sample count. This experiment combines the two partition files. The audit records their names, sizes, and checksums.
+- The partition schema has 45 columns. Removing `id`, `attack_cat`, and the binary `label` leaves 42 predictors. The paper reports 48. The published description does not reconcile that difference.
+- The audit counts repeated predictor rows. The benchmark retains them because the article does not give an explicit removal rule or a post-cleaning row count. Repeated rows can appear in different folds and affect score estimates.
+- The scaler and category encoder learn from the training fold. A category first seen during validation maps to -1. Precision, recall, and F1 use the malicious label as positive.
+- The run pins scikit-learn and XGBoost within the paper's stated release series. It uses pandas 2.2 and NumPy 1.26 for the local Python 3.12 environment. The paper used Python 3.10 with pandas 1.5 and NumPy 1.23.
+- The importance table uses impurity reduction for Decision Tree and Random Forest, and gain-based importance for XGBoost. For SVM it measures the drop in validation ROC-AUC after shuffling each feature three times on a fixed sample of up to 1,000 rows per fold.
+
+`results/data_audit.json` lists the verified columns and label counts. A complete five-fold run also writes `fold_scores.csv`, `comparison.csv`, and the XGBoost confusion matrix. The comparison uses percentage-point differences on the same 0–100 scale for each metric.

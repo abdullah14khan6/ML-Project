@@ -1,0 +1,175 @@
+"""Replicate Alkhater's four-model benchmark on the UNSW-NB15 tables."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+from time import perf_counter
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.inspection import permutation_importance
+from sklearn.metrics import (
+    ConfusionMatrixDisplay, accuracy_score, confusion_matrix, f1_score,
+    precision_score, recall_score, roc_auc_score,
+)
+from sklearn.model_selection import StratifiedKFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import MinMaxScaler, OrdinalEncoder
+from sklearn.svm import SVC
+from sklearn.tree import DecisionTreeClassifier
+from xgboost import XGBClassifier
+
+
+CATEGORIES = ["proto", "service", "state"]
+PARTITIONS = ["UNSW_NB15_training-set.csv", "UNSW_NB15_testing-set.csv"]
+METRICS = ["accuracy", "precision", "recall", "f1", "roc_auc"]
+PAPER_MEANS = {
+    "Decision Tree": [.93, .92, .91, .91, .940],
+    "Random Forest": [.96, .95, .95, .95, .970],
+    "SVM": [.92, .91, .90, .90, .940],
+    "XGBoost": [.97, .96, .96, .96, .980],
+}
+
+
+def load_data(directory):
+    paths = [directory / name for name in PARTITIONS]
+    parts = [pd.read_csv(path) for path in paths]
+    if set(parts[0]) != set(parts[1]) or sorted(map(len, parts)) != [82332, 175341]:
+        raise ValueError("Expected matching partition headers and 82,332 / 175,341 rows.")
+    flows = pd.concat(parts, ignore_index=True)
+    # The attack category is an annotation that reveals the binary target.
+    features = flows.drop(columns=["id", "attack_cat", "label"])
+    labels = flows["label"]
+    if set(labels.unique()) != {0, 1} or features.isna().any().any():
+        raise ValueError("Expected binary labels and complete predictor values.")
+    audit = {
+        "partitions": {
+            path.name: {"rows": len(part), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+            for path, part in zip(paths, parts)
+        },
+        "rows": len(flows),
+        "csv_columns": len(flows.columns),
+        "predictors": features.columns.tolist(),
+        "label_counts": labels.value_counts().sort_index().to_dict(),
+        "missing_by_column": flows.isna().sum().to_dict(),
+        "repeated_predictor_rows": int(features.duplicated().sum()),
+        "repeated_predictor_and_label_rows": int(
+            features.assign(label=labels).duplicated().sum()
+        ),
+    }
+    return features, labels, audit
+
+
+def model_set(seed):
+    return {
+        "Decision Tree": DecisionTreeClassifier(max_depth=10, random_state=seed),
+        "Random Forest": RandomForestClassifier(n_estimators=100, random_state=seed, n_jobs=2),
+        "XGBoost": XGBClassifier(eval_metric="logloss", random_state=seed, n_jobs=2),
+        "SVM": SVC(kernel="rbf", C=1.0, cache_size=1024),
+    }
+
+
+def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5):
+    numeric = features.columns.difference(CATEGORIES).tolist()
+    folds = StratifiedKFold(n_splits=5, shuffle=True, random_state=seed)
+    rows = []
+    matrices = np.zeros((2, 2), dtype=int)
+    importance = []
+    for name, model in model_set(seed).items():
+        if selected and name not in selected:
+            continue
+        for fold, (train, valid) in enumerate(folds.split(features, labels), start=1):
+            if fold > fold_limit:
+                break
+            preprocessing = ColumnTransformer([
+                ("numeric", MinMaxScaler(), numeric),
+                ("category", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1),
+                 CATEGORIES),
+            ])
+            pipeline = make_pipeline(preprocessing, model)
+            started = perf_counter()
+            pipeline.fit(features.iloc[train], labels.iloc[train])
+            inputs, actual = features.iloc[valid], labels.iloc[valid]
+            predicted = pipeline.predict(inputs)
+            scores = (pipeline.decision_function(inputs) if name == "SVM"
+                      else pipeline.predict_proba(inputs)[:, 1])
+            row = dict(model=name, seed=seed, fold=fold,
+                       accuracy=accuracy_score(actual, predicted),
+                       precision=precision_score(actual, predicted, zero_division=0),
+                       recall=recall_score(actual, predicted, zero_division=0),
+                       f1=f1_score(actual, predicted, zero_division=0),
+                       roc_auc=roc_auc_score(actual, scores),
+                       seconds=round(perf_counter() - started, 2))
+            rows.append(row)
+            print(name, fold, f"accuracy={row['accuracy']:.4f}", f"{row['seconds']}s", flush=True)
+            if name == "XGBoost":
+                matrices += confusion_matrix(actual, predicted, labels=[0, 1])
+            if name != "SVM":
+                importance.extend(
+                    {"model": name, "fold": fold, "feature": feature, "importance": value}
+                    for feature, value in zip(numeric + CATEGORIES, model.feature_importances_)
+                )
+            else:
+                # A fixed validation sample keeps the repeated SVM predictions tractable.
+                sample = inputs.sample(n=min(1000, len(inputs)), random_state=seed)
+                permutation = permutation_importance(
+                    pipeline, sample, actual.loc[sample.index],
+                    scoring="roc_auc", n_repeats=3, random_state=seed,
+                )
+                importance.extend(
+                    {"model": name, "fold": fold, "feature": feature, "importance": value}
+                    for feature, value in zip(sample.columns, permutation.importances_mean)
+                )
+        pd.DataFrame(rows).to_csv(output / "fold_scores.csv", index=False)
+    scores = pd.DataFrame(rows)
+    if importance:
+        pd.DataFrame(importance).to_csv(output / "feature_importance.csv", index=False)
+    if matrices.sum():
+        np.savetxt(output / "xgboost_confusion_counts.csv", matrices, delimiter=",", fmt="%d")
+        normalized = matrices / matrices.sum(axis=1, keepdims=True)
+        plot = ConfusionMatrixDisplay(normalized, display_labels=["Normal", "Malicious"])
+        plot.plot(values_format=".1%", cmap="Blues", colorbar=False)
+        plot.figure_.savefig(output / "xgboost_confusion.png", dpi=160, bbox_inches="tight")
+        plt.close(plot.figure_)
+    if fold_limit == 5:
+        summary = scores.melt(id_vars="model", value_vars=METRICS).groupby(
+            ["model", "variable"], sort=False
+        )["value"].agg(["mean", "std"]).reset_index().rename(columns={"variable": "metric"})
+        summary["paper_mean"] = [
+            PAPER_MEANS[name][METRICS.index(metric)]
+            for name, metric in zip(summary["model"], summary["metric"])
+        ]
+        summary["difference_pp"] = 100 * (summary["mean"] - summary["paper_mean"])
+        summary.to_csv(output / "comparison.csv", index=False)
+    return scores
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, default=Path("data"))
+    parser.add_argument("--output", type=Path, default=Path("results"))
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--models", nargs="+", choices=list(PAPER_MEANS))
+    parser.add_argument("--folds", type=int, choices=range(1, 6), default=5)
+    parser.add_argument("--audit-only", action="store_true")
+    args = parser.parse_args()
+    features, labels, audit = load_data(args.data)
+    args.output.mkdir(parents=True, exist_ok=True)
+    (args.output / "data_audit.json").write_text(json.dumps(audit, indent=2) + "\n", encoding="utf-8")
+    labels.value_counts().sort_index().rename(index={0: "Normal", 1: "Malicious"}).plot.bar(
+        color=["#3973a3", "#c45c38"], rot=0, ylabel="Network flows"
+    )
+    plt.tight_layout()
+    plt.savefig(args.output / "class_counts.png", dpi=160)
+    plt.close()
+    print(f"{len(features):,} rows, {features.shape[1]} predictors", flush=True)
+    if not args.audit_only:
+        benchmark(features, labels, args.output, args.seed, args.models, args.folds)
+
+
+if __name__ == "__main__":
+    main()
