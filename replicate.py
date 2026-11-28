@@ -118,6 +118,7 @@ def write_eda_summary(features, output, splits, group_duplicates=False):
 def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5,
               group_duplicates=False, svm_backend="libsvm"):
     numeric = features.columns.difference(CATEGORIES).tolist()
+    # Every model sees the same training and validation rows in each fold.
     splits = make_splits(features, labels, seed, group_duplicates)
     write_eda_summary(features, output, splits, group_duplicates)
     rows = []
@@ -185,6 +186,7 @@ def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5,
             plot.figure_.savefig(output / "xgboost_confusion.png", dpi=160, bbox_inches="tight")
             plt.close(plot.figure_)
     scores = pd.DataFrame(rows)
+    # Reserve the paper comparison for runs with all five ordinary folds.
     if fold_limit == 5 and not group_duplicates:
         summary = scores.melt(id_vars="model", value_vars=METRICS).groupby(
             ["model", "variable"], sort=False
