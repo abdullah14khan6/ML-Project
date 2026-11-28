@@ -27,3 +27,7 @@ The default run uses seed 42. To repeat it with a different seed and keep the fi
 - The importance table uses impurity reduction for Decision Tree and Random Forest, and gain-based importance for XGBoost. For SVM it measures the drop in validation ROC-AUC after shuffling each feature three times on a fixed sample of up to 1,000 rows per fold.
 
 `results/data_audit.json` lists the verified columns and label counts. A complete five-fold run also writes `fold_scores.csv`, `comparison.csv`, and the XGBoost confusion matrix. The comparison uses percentage-point differences on the same 0–100 scale for each metric.
+
+## Dataset audit
+
+The two CSVs contain 257,673 rows. Of these, 93,000 are normal and 164,673 are malicious. There are no blank cells under pandas' default CSV parsing. The audit counts 103,575 rows that repeat an earlier row's predictor values and binary label, after excluding the identifier and attack category. That is about 40% of the pooled dataset.

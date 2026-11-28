@@ -33,6 +33,12 @@ PAPER_MEANS = {
     "SVM": [.92, .91, .90, .90, .940],
     "XGBoost": [.97, .96, .96, .96, .980],
 }
+PAPER_SD = {
+    "Decision Tree": [.012, .015, .011, .013, .008],
+    "Random Forest": [.008, .009, .007, .008, .005],
+    "SVM": [.018, .020, .019, .019, .012],
+    "XGBoost": [.005, .006, .005, .006, .003],
+}
 
 
 def load_data(directory):
@@ -105,6 +111,7 @@ def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5):
                        roc_auc=roc_auc_score(actual, scores),
                        seconds=round(perf_counter() - started, 2))
             rows.append(row)
+            pd.DataFrame(rows).to_csv(output / "fold_scores.csv", index=False)
             print(name, fold, f"accuracy={row['accuracy']:.4f}", f"{row['seconds']}s", flush=True)
             if name == "XGBoost":
                 matrices += confusion_matrix(actual, predicted, labels=[0, 1])
@@ -124,7 +131,6 @@ def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5):
                     {"model": name, "fold": fold, "feature": feature, "importance": value}
                     for feature, value in zip(sample.columns, permutation.importances_mean)
                 )
-        pd.DataFrame(rows).to_csv(output / "fold_scores.csv", index=False)
     scores = pd.DataFrame(rows)
     if importance:
         pd.DataFrame(importance).to_csv(output / "feature_importance.csv", index=False)
@@ -141,6 +147,10 @@ def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5):
         )["value"].agg(["mean", "std"]).reset_index().rename(columns={"variable": "metric"})
         summary["paper_mean"] = [
             PAPER_MEANS[name][METRICS.index(metric)]
+            for name, metric in zip(summary["model"], summary["metric"])
+        ]
+        summary["paper_sd"] = [
+            PAPER_SD[name][METRICS.index(metric)]
             for name, metric in zip(summary["model"], summary["metric"])
         ]
         summary["difference_pp"] = 100 * (summary["mean"] - summary["paper_mean"])
