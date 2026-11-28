@@ -1,6 +1,7 @@
 /.ml-deps/
 /.venv-deps/
 /results/smoke/
+/results/replay/
 /.venv/
 /data/
 /paper-cache/

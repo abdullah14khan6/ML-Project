@@ -16,7 +16,7 @@ from sklearn.metrics import (
     ConfusionMatrixDisplay, accuracy_score, confusion_matrix, f1_score,
     precision_score, recall_score, roc_auc_score,
 )
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, OrdinalEncoder
 from sklearn.svm import SVC
@@ -79,16 +79,45 @@ def model_set(seed):
     }
 
 
-def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5):
-    numeric = features.columns.difference(CATEGORIES).tolist()
+def make_splits(features, labels, seed, group_duplicates=False):
+    if group_duplicates:
+        groups = pd.util.hash_pandas_object(features, index=False)
+        folds = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=seed)
+        return list(folds.split(features, labels, groups))
     folds = StratifiedKFold(n_splits=5, shuffle=True, random_state=seed)
+    return list(folds.split(features, labels))
+
+
+def write_eda_summary(features, output, splits, group_duplicates=False):
+    hashes = pd.util.hash_pandas_object(features, index=False)
+    overlap = [
+        float(hashes.iloc[valid].isin(hashes.iloc[train]).mean())
+        for train, valid in splits
+    ]
+    if group_duplicates and any(overlap):
+        raise RuntimeError("A predictor signature crossed a grouped fold.")
+    distribution = features[["dur", "sbytes", "dbytes"]].quantile([0, .5, .95, 1])
+    summary = {
+        "validation_signature_overlap": overlap,
+        "distribution": json.loads(distribution.to_json()),
+    }
+    (output / "eda_summary.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5,
+              group_duplicates=False):
+    numeric = features.columns.difference(CATEGORIES).tolist()
+    splits = make_splits(features, labels, seed, group_duplicates)
+    write_eda_summary(features, output, splits, group_duplicates)
     rows = []
     matrices = np.zeros((2, 2), dtype=int)
     importance = []
     for name, model in model_set(seed).items():
         if selected and name not in selected:
             continue
-        for fold, (train, valid) in enumerate(folds.split(features, labels), start=1):
+        for fold, (train, valid) in enumerate(splits, start=1):
             if fold > fold_limit:
                 break
             preprocessing = ColumnTransformer([
@@ -141,7 +170,7 @@ def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5):
         plot.plot(values_format=".1%", cmap="Blues", colorbar=False)
         plot.figure_.savefig(output / "xgboost_confusion.png", dpi=160, bbox_inches="tight")
         plt.close(plot.figure_)
-    if fold_limit == 5:
+    if fold_limit == 5 and not group_duplicates:
         summary = scores.melt(id_vars="model", value_vars=METRICS).groupby(
             ["model", "variable"], sort=False
         )["value"].agg(["mean", "std"]).reset_index().rename(columns={"variable": "metric"})
@@ -166,10 +195,14 @@ def main():
     parser.add_argument("--models", nargs="+", choices=list(PAPER_MEANS))
     parser.add_argument("--folds", type=int, choices=range(1, 6), default=5)
     parser.add_argument("--audit-only", action="store_true")
+    parser.add_argument("--group-duplicates", action="store_true")
     args = parser.parse_args()
     features, labels, audit = load_data(args.data)
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "data_audit.json").write_text(json.dumps(audit, indent=2) + "\n", encoding="utf-8")
+    if args.audit_only:
+        splits = make_splits(features, labels, args.seed, args.group_duplicates)
+        write_eda_summary(features, args.output, splits, args.group_duplicates)
     labels.value_counts().sort_index().rename(index={0: "Normal", 1: "Malicious"}).plot.bar(
         color=["#3973a3", "#c45c38"], rot=0, ylabel="Network flows"
     )
@@ -178,7 +211,8 @@ def main():
     plt.close()
     print(f"{len(features):,} rows, {features.shape[1]} predictors", flush=True)
     if not args.audit_only:
-        benchmark(features, labels, args.output, args.seed, args.models, args.folds)
+        benchmark(features, labels, args.output, args.seed, args.models, args.folds,
+                  args.group_duplicates)
 
 
 if __name__ == "__main__":

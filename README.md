@@ -10,12 +10,18 @@ This project repeats Nouf Alkhater's 2026 comparison of four binary network traf
 
 Use Python 3.10–3.12. Install the packages with `python -m pip install -r requirements.txt`. Put the two `UNSW_NB15_*ing-set.csv` partition files in `data/`. Open `replication.ipynb` in JupyterLab, or run the commands below from the project directory.
 
+The notebook reads the recorded results by default. Set `rerun` to `True` in the benchmark cell to train the models again and save the new run under `results/replay/`.
+
 ```sh
 python replicate.py --audit-only
 python replicate.py
 ```
 
 The default run uses seed 42. To repeat it with a different seed and keep the first run's scores, use `python replicate.py --seed 43 --output results/seed-43`.
+
+For the Decision Tree sensitivity check, run `python replicate.py --models "Decision Tree" --group-duplicates --output results/grouped`. This puts every matching predictor signature in a single fold.
+
+The report and slides are built from the saved scores with `python build_deliverables.py`. To regenerate them outside the bundled runtime, install ReportLab, Pillow, and python-pptx. The script writes the report PDF and both editable and PDF copies of the slides to `submission/`.
 
 ## Replication choices
 
