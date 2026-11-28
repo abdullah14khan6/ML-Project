@@ -157,9 +157,11 @@ def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5,
                        roc_auc=roc_auc_score(actual, scores),
                        seconds=round(perf_counter() - started, 2))
             rows.append(row)
+            # Save results after each fold so progress is visible during long runs.
             pd.DataFrame(rows).to_csv(output / "fold_scores.csv", index=False)
             print(name, fold, f"accuracy={row['accuracy']:.4f}", f"{row['seconds']}s", flush=True)
             if name == "XGBoost":
+                # Pool held-out counts across folds in normal-then-malicious order.
                 matrices += confusion_matrix(actual, predicted, labels=[0, 1])
             if name != "SVM":
                 importance.extend(
@@ -201,6 +203,7 @@ def benchmark(features, labels, output, seed=42, selected=None, fold_limit=5,
             PAPER_SD[name][METRICS.index(metric)]
             for name, metric in zip(summary["model"], summary["metric"])
         ]
+        # Multiply the score gap by 100 to express it in percentage points.
         summary["difference_pp"] = 100 * (summary["mean"] - summary["paper_mean"])
         summary.to_csv(output / "comparison.csv", index=False)
     return scores
@@ -232,6 +235,7 @@ def main():
     }
     if args.svm_backend == "onedal":
         environment["packages"]["scikit-learn-intelex"] = version("scikit-learn-intelex")
+    # A data-only audit leaves the last training run's environment record intact.
     if not args.audit_only:
         (args.output / "environment.json").write_text(
             json.dumps(environment, indent=2) + "\n", encoding="utf-8"
